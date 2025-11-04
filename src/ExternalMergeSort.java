@@ -158,9 +158,10 @@ public class ExternalMergeSort {
         }
 
         File after = new File(before.getParentFile(), "runs.dat.final" );
+        System.out.println("开始合并 " + runs.size() + " 个 runs");
         RunDescriptor finalRun = mergeOperation(before, runs, after);
 
-        System.out.println("完成合并");
+        System.out.println("完成合并，最终run长度: " + finalRun.length);
 
         return after;
     }
@@ -176,67 +177,71 @@ public class ExternalMergeSort {
             //创建一个最小堆
             Queue<RunDescriptor> minHeap = new PriorityQueue<>(Comparator.comparingLong(rd -> rd.length));
             minHeap.addAll(runs);
-            //记录每个run是否在中间文件中
-            Map<RunDescriptor, Boolean> inMid = new HashMap<>();
-            for(RunDescriptor rd:minHeap){
-                inMid.put(rd, false);
+            //记录每个run所对应的文件
+            Map<RunDescriptor, File> runFiles = new HashMap<>();
+            for (RunDescriptor rd : runs) {
+                runFiles.put(rd, inputFile);
             }
             //开始合并
-            while(minHeap.size() >2){
+            while(minHeap.size() >1){
                 RunDescriptor a= minHeap.poll();
                 RunDescriptor b= minHeap.poll();
 
-                int mergedLength = mergeActually(inMid, inputFile, midFile, a, b, midOut);
+                int mergedLength = mergeTwoRuns(runFiles.get(a), runFiles.get(b), a, b, midOut);
+                midOut.flush();
+
                 RunDescriptor newRun= new RunDescriptor(writeOffset, mergedLength);
                 minHeap.offer(newRun);
-                inMid.put(newRun, true);
+                runFiles.put(newRun, midFile);
                 writeOffset += (long) mergedLength * 4L;
             }
-            // 进行最终合并，并将结果单独放到结果文件中
+
+            // 此时minHeap中应该只剩一个run，这就是最终结果
+            RunDescriptor finalRunInMid = minHeap.poll();
+
+            // 将最终结果从中间文件复制到输出文件
+            return copyFinalRunToOutput(midFile, finalRunInMid, outFile);
+        } finally {
+            // 清理临时文件
+            if (midFile.exists()) {
+                midFile.delete();
+            }
+        }
+    }
+
+    // 将最终run复制到输出文件并写入元数据
+    static RunDescriptor copyFinalRunToOutput(File midFile, RunDescriptor finalRun, File outFile) throws IOException {
+        try (DataOutputStream finalOut = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(outFile)));
+             RandomAccessFile midRaf = new RandomAccessFile(midFile, "r")) {
+
             // 预留头部空间
-            int finalHeaderSize = 4 +  (8 + 4);
-            for (int i = 0; i < finalHeaderSize; i++) finalOut.writeByte(0);
-            long finalWriteOffset = finalHeaderSize;
-
-            RunDescriptor a= minHeap.poll();
-            RunDescriptor b= minHeap.poll();
-
-            int mergedLength = mergeActually(inMid, inputFile, midFile, a, b, finalOut);
-            finalWriteOffset += (long) mergedLength * 4L;
-            RunDescriptor finalRun = new RunDescriptor(finalHeaderSize, mergedLength);
-
-            midOut.flush();
-
-            // 写入头部元信息
-            try (RandomAccessFile raf = new RandomAccessFile(outFile, "rw")) {
-                raf.seek(0);
-                raf.writeInt(1);
-                raf.writeLong(finalWriteOffset);
-                raf.writeInt(mergedLength);
+            int finalHeaderSize = 4 + (8 + 4); // run数量(4) + 1个run描述符(8+4)
+            for (int i = 0; i < finalHeaderSize; i++) {
+                finalOut.writeByte(0);
             }
 
-            return finalRun;
+            // 从中间文件复制最终run数据到输出文件
+            midRaf.seek(finalRun.offset);
+            int finalLength = 0;
+            for (int i = 0; i < finalRun.length; i++) {
+                int value = midRaf.readInt();
+                finalOut.writeInt(value);
+                finalLength++;
+            }
+            finalOut.flush();
+
+            RunDescriptor finalRunReturn = new RunDescriptor(finalHeaderSize, finalLength);
+            // 写入头部元信息
+            try (RandomAccessFile outRaf = new RandomAccessFile(outFile, "rw")) {
+                outRaf.seek(0);
+                outRaf.writeInt(1); // 只有一个run
+                outRaf.writeLong(finalHeaderSize);
+                outRaf.writeInt(finalLength);
+            }
+
+            return finalRunReturn;
         }
     }
-
-    public static int mergeActually(Map<RunDescriptor, Boolean> inMid, File inputFile, File midFile, RunDescriptor a, RunDescriptor b, DataOutputStream midOut) throws IOException {
-        int mergedLength = 0;
-        if(inMid.get(a) && inMid.get(b)) {
-            //都在中间文件中
-            mergedLength = mergeTwoRuns(midFile, midFile, a, b, midOut);
-        }else if(!inMid.get(a) && !inMid.get(b)){
-            //都在输入文件中
-            mergedLength = mergeTwoRuns(inputFile, inputFile, a, b, midOut);
-        }else if(inMid.get(a) && !inMid.get(b)) {
-            //a在中间文件中，b在输入文件中
-            mergedLength = mergeTwoRuns(midFile, inputFile, a, b, midOut);
-        }else{
-            //a在输入文件中，b在中间文件中
-            mergedLength = mergeTwoRuns(inputFile, midFile, a, b, midOut);
-        }
-        return mergedLength;
-    }
-
 
     static int mergeTwoRuns(File inputFileA, File inputFileB,RunDescriptor a, RunDescriptor b, DataOutputStream out) throws IOException {
         try (InputBuffer inA = new InputBuffer(new RandomAccessFile(inputFileA, "r"), a.offset, a.length, BUFFER_CAPACITY);
