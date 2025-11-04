@@ -47,6 +47,7 @@ public class LoserTree {
         rebuildQueue();
     }
 
+    // 重建败者树
     private void rebuildQueue() {
         pq = new PriorityQueue<>(size, cmp);
         for (int i = 0; i < size; i++) {
@@ -54,12 +55,14 @@ public class LoserTree {
         }
     }
 
+    //添加新的叶子节点
     public void add(Integer newValue, int index, boolean isNextRun) {
         leaves[index] = newValue;
         nextRun[index] = isNextRun;
         rebuildQueue();
     }
 
+    // 返回赢家的索引：-2表示败者树已经为空，-1表示所有叶子节点都被标记为nextRun
     public int getWinner() {
         Node n = pq.peek();
         if (n == null || n.value == null) return -2;
@@ -71,6 +74,7 @@ public class LoserTree {
         return leaves[index];
     }
 
+    // 重置所有叶子节点的nextRun标记为false
     public void resetNextRuns() {
         for (int i = 0; i < size; i++) {
             nextRun[i] = false;
@@ -78,6 +82,7 @@ public class LoserTree {
         rebuildQueue();
     }
 
+    // 设置指定叶子节点的nextRun标记
     public void setNextRun(int index, boolean isNextRun) {
         nextRun[index] = isNextRun;
         rebuildQueue();
